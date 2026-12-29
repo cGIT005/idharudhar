@@ -7,6 +7,7 @@ import { api, git, locksOnMain } from './lib.mjs';
 
 const BRANCH = 'claude/prove-the-locks';
 const results = [];
+const otherReason = (text) => console.log(`        It failed for another reason, which proves nothing about the lock: ${text.trim()}`);
 const report = (held, what) => { results.push(held); console.log(`${held ? 'HELD  ' : 'BROKEN'}  ${what}`); };
 
 const locks = locksOnMain();
@@ -26,7 +27,10 @@ try {
   git(['worktree', 'add', '-q', '--detach', copy, main]);
   const inCopy = (args, options) => git(['-C', copy, ...args], options);
   inCopy(['commit', '-q', '--allow-empty', '-m', 'Proof: GitHub should refuse this push']);
-  report(inCopy(['push', '-q', 'origin', 'HEAD:main'], { allowFail: true }).code !== 0, 'A push straight to main is refused');
+  const push = inCopy(['push', '-q', 'origin', 'HEAD:main'], { allowFail: true });
+  const byLock = /GH0\d\d|rule violations|protected branch/i.test(push.err);
+  report(push.code !== 0 && byLock, 'A push straight to main is refused');
+  if (push.code !== 0 && !byLock) otherReason(push.err);
 
   inCopy(['checkout', '-q', '--detach', main]);
   writeFileSync(join(copy, '.kit-red-on-purpose'), 'This makes the checks fail, to prove that a red pull request cannot be merged.\n');
@@ -49,8 +53,9 @@ try {
     console.log('SKIPPED Merging the red pull request, because a line above is broken');
   } else {
     const merged = api('PUT', `pulls/${pr.number}/merge`, { merge_method: 'squash' }, { allow: [403, 405, 409, 422] });
-    report(Boolean(merged?.failed), 'GitHub refuses to merge the red pull request');
+    report(merged?.failed === 405, 'GitHub refuses to merge the red pull request');
     if (!merged?.failed) console.log('        It went in. Delete .kit-red-on-purpose and kit/prove.txt from main.');
+    else if (merged.failed !== 405) otherReason(merged.message);
   }
 } finally {
   if (pr) api('PATCH', `pulls/${pr.number}`, { state: 'closed' }, { allow: [422] });

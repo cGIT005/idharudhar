@@ -25,7 +25,7 @@ beforeEach(() => {
   writeFileSync(dbFile, JSON.stringify({ owner: 'che', clock: Date.now(), last: 0, repo: { default_branch: 'main', private: true, permissions: { admin: true } }, issues: [], pulls: [], comments: [], events: [], children: {}, blocked: {}, secrets: ['CLAUDE_CODE_OAUTH_TOKEN'], checkRuns: { main: [{ conclusion: 'success', app: { id: 777 } }] }, actors: { che: { login: 'che', type: 'User' }, claude: { login: 'claude[bot]', type: 'Bot' } } }));
 });
 after(() => rmSync(base, { recursive: true, force: true }));
-const refuseMain = () => { writeFileSync(join(origin, 'hooks/update'), '#!/bin/sh\n[ "$1" = refs/heads/main ] && exit 1\nexit 0\n', { mode: 0o755 }); };
+const refuseMain = (words = 'error: GH013: Repository rule violations found for refs/heads/main.') => { writeFileSync(join(origin, 'hooks/update'), `#!/bin/sh\n[ "$1" = refs/heads/main ] && echo "${words}" >&2 && exit 1\nexit 0\n`, { mode: 0o755 }); };
 
 test('setup changes nothing until told to, then makes labels and both locks, and is safe to repeat', () => {
   const first = run('setup.mjs'); assert.equal(first.code, 1); assert.match(first.text, /MISSING {2}The labels exist/); assert.equal(db().rulesets, undefined);
@@ -54,6 +54,10 @@ test('without the locks the proof tries nothing, so main stays as it is', () => 
   const none = run('prove.mjs'); assert.equal(none.code, 1); assert.equal(none.text.match(/^BROKEN/gm).length, 2); assert.match(none.text, /setup\.mjs --apply` first/); untouched();
   change((d) => { d.freePlan = true; }); const free = run('prove.mjs'); assert.equal(free.code, 1); assert.match(free.text, /only offers them for a private repository with GitHub Pro/); untouched();
   change((d) => { d.freePlan = false; }); run('setup.mjs', '--apply'); change((d) => { d.rulesets.pop(); }); assert.equal(run('prove.mjs').code, 1, 'one lock of two is not enough'); untouched();
+});
+test('a push or a merge that fails for another reason proves nothing', () => {
+  run('setup.mjs', '--apply'); refuseMain('fatal: Authentication failed'); const push = run('prove.mjs'); assert.equal(push.code, 1); assert.match(push.text, /BROKEN {2}A push straight to main[^]*another reason[^]*Authentication failed/);
+  refuseMain(); change((d) => { d.mergeSays = [403, 'Write access is not permitted']; }); const merge = run('prove.mjs'); assert.equal(merge.code, 1); assert.match(merge.text, /BROKEN {2}GitHub refuses to merge[^]*another reason[^]*Write access/);
 });
 test('if GitHub lets a push to main through after all, the proof says so and does not try the merge', () => {
   run('setup.mjs', '--apply'); const r = run('prove.mjs'); assert.equal(r.code, 1); assert.match(r.text, /BROKEN {2}A push straight to main/); assert.match(r.text, /SKIPPED Merging/); assert.match(r.text, /Do not start building/);

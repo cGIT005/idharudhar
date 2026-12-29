@@ -75,6 +75,6 @@ on('POST', /^pulls$/, () => {
   const made = { number: nextNumber(), title: body.title, state: 'open', labels: [], user: me, head: { ref: body.head, sha }, html_url: 'x' };
   db.pulls.push(made); (db.checkRuns ??= {})[sha] = [{ conclusion: db.checksOnPr ?? 'failure' }]; (db.statuses ??= []).push({ sha, context: 'rules-guard', state: 'failure' }); reply(made);
 });
-on('PUT', /^pulls\/(\d+)\/merge$/, () => ((db.rulesets ?? []).length ? fail(405, 'Repository rule violations found') : reply({ merged: true })));
+on('PUT', /^pulls\/(\d+)\/merge$/, () => (db.mergeSays ? fail(...db.mergeSays) : (db.rulesets ?? []).length ? fail(405, 'Repository rule violations found') : reply({ merged: true })));
 on('POST', /^statuses\/(\w+)$/, (sha) => { (db.statuses ??= []).push({ sha, ...body }); reply(body); });
 fail(404, `Not Found: ${method} ${path}`);
