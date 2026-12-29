@@ -3,9 +3,9 @@
 //   node kit/check.mjs tests        one check
 //   node kit/check.mjs --install    get the machine ready
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { loadConfig } from './lib.mjs';
+import { RUN_DIR, loadConfig, saveRun } from './lib.mjs';
 
 const MINUTES = 60_000;
 
@@ -37,6 +37,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (!config.install) { console.log('Nothing to install.'); process.exit(0); }
     const done = runCheck({ name: 'install', run: config.install });
     console.log(done.text);
+    // If the branch itself broke the install, Claude has to see it, or nobody would ever repair it.
+    if (done.ok) rmSync(`${RUN_DIR}/install-failed.txt`, { force: true });
+    else saveRun('install-failed.txt', done.tail);
     process.exit(done.ok ? 0 : 1);
   }
   const results = runAll(config, process.cwd(), arg);

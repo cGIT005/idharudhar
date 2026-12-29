@@ -52,9 +52,9 @@ function turn({ claude = () => {}, buildOutcome = 'success', review = null, test
   const logFile = join(base, 'claude.log'); writeFileSync(logFile, log);
   const reviewer = verified.out.ok === 'true' && job.kind === 'story' ? review ?? allMet(job.lines.length) : null;
   const settled = kit('settle.mjs', [], { ...more, BUILD_OUTCOME: buildOutcome, REVIEW: reviewer ? JSON.stringify(reviewer) : '', TEST: tested ? JSON.stringify(tested(job)) : '', CLAUDE_LOG: logFile }, join(judge, 'kit'));
-  const status = kit('status.mjs', [], { ...more, TURN_TAKEN: 'true' }, join(judge, 'kit')); assert.equal(status.code, 0, status.text);
+  const status = kit('status.mjs', [], { ...more, TURN_TAKEN: 'true', SETTLED: settled.code === 0 ? 'success' : 'failure' }, join(judge, 'kit'));
   rmSync(join(work, '.kit-run'), { recursive: true, force: true });
-  return { ...job, settled, status: status.text, verifiedOk: verified.out.ok, fullLog: picked.out.fullLog, model: picked.out.model };
+  return { ...job, settled, status: status.text, goesOn: status.code === 0, verifiedOk: verified.out.ok, fullLog: picked.out.fullLog, model: picked.out.model };
 }
 const allMet = (count) => ({ lines: Array.from({ length: count }, (_, i) => ({ line: i + 1, verdict: 'met', evidence: 'a.test.js:1' })), problems: [] });
 const allSeen = (job) => ({ lines: job.stories.flatMap((s) => s.lines.map((_, i) => ({ story: s.number, line: i + 1, verdict: 'met', evidence: 'saw it' }))), problems: [] });
@@ -126,7 +126,7 @@ test('5. a failing check costs a try and says why', () => {
 });
 test('6. Claude\'s limit stops the run, costs no try, and the story goes on later', () => {
   const t = turn({ buildOutcome: 'failure', log: JSON.stringify([{ type: 'result', result: "You've hit your weekly limit · resets 2am" }]) });
-  assert.equal(t.settled.code, 1, 'the run turns red, so the turns after it stop too'); assert.doesNotMatch(words(3), /Try 2 of 3/);
+  assert.equal(t.goesOn, false, 'the run turns red, so the turns after it are dropped'); assert.doesNotMatch(words(3), /Try 2 of 3/);
   assert.match(t.status, /plan limit was reached/); assert.match(t.status, /Nothing needs you/); assert.deepEqual(look(), [1]);
 });
 test('7. the third failed try asks you, and the next story goes on meanwhile', () => {
@@ -158,9 +158,10 @@ test('10. changing the rules is caught on the clean copy, judged by main\'s rule
   assert.equal(t.verifiedOk, 'false', 'no reviewer is started for it');
   build({ 'kit/config.json': git('show', 'origin/main:kit/config.json') }, 'Put the rules back')({ branch: t.branch });
 });
-test('11. a reviewer who skips a line stops the run instead of letting it pass, and a stranger cannot pose as Claude', () => {
-  const t = turn({ claude: (job) => { build({ 'src/e.mjs': '1;\n' })(job); as('stranger', 'POST', 'issues/3/comments', { body: 'Stop.\n<!-- kit-ask -->' }); }, review: allMet(1) });
-  assert.equal(t.settled.code, 1); assert.match(t.settled.text, /no verdict on line 2/); assert.equal(issue(3).state, 'open');
+test('11. a reviewer who skips a line lets nothing pass, the next turn tries once more, a second time ends the run, and a stranger cannot pose as Claude', () => {
+  const skip = (file) => turn({ claude: (job) => { build({ [file]: '1;\n' })(job); as('stranger', 'POST', 'issues/3/comments', { body: 'Stop.\n<!-- kit-ask -->' }); }, review: allMet(1) });
+  const t = skip('src/e.mjs'); assert.equal(t.settled.code, 0, t.settled.text); assert.match(t.settled.text, /no verdict on line 2/); assert.equal(issue(3).state, 'open'); assert.equal(t.goesOn, true);
+  const again = skip('src/e2.mjs'); assert.equal(again.goesOn, false); assert.equal(issue(3).state, 'open'); assert.doesNotMatch(again.status, /keeps stopping/);
 });
 test('12. a story left behind by a run that died is picked up again', () => {
   const stray = as('che', 'POST', 'issues', { title: 'Left behind', body: 'x', labels: ['story', 'building'] }).number;
@@ -226,4 +227,10 @@ test('19. main changed the same line: Claude gets the conflict, and the solved w
   const t = turn({ claude: (job) => { assert.equal(job.merge, 'has conflicts'); assert.match(readFileSync(join(work, 'src/z.mjs'), 'utf8'), /<<<<<<</); build({ 'src/z.mjs': 'export const z = 3;\n' }, 'Solve')(job); } });
   assert.equal(t.number, s.number); assert.equal(t.settled.code, 0, t.settled.text); assert.equal(issue(s.number).state, 'closed', words(s.number));
 });
-test('20. nothing was left lying around', () => assert.ok(!existsSync(join(work, '.kit-run'))));
+test('20. one start takes on everything that is approved, up to the limit', () => {
+  const main = () => { git('checkout', '-q', '-f', 'main'); git('pull', '-q', 'origin', 'main'); };
+  main(); assert.equal(look().length, 1, 'the limit in these tests is 1');
+  const config = JSON.parse(readFileSync(join(work, 'kit/config.json'), 'utf8')); config.limits.turnsPerRun = 24; writeFileSync(join(work, 'kit/config.json'), JSON.stringify(config));
+  assert.deepEqual(look(), [1, 2, 3, 4], 'the final test, a repair, and the test again'); git('checkout', '-q', '--', 'kit/config.json');
+});
+test('21. nothing was left lying around', () => assert.ok(!existsSync(join(work, '.kit-run'))));

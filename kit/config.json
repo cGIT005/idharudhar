@@ -34,11 +34,11 @@
     "**/androidTest/**"
   ],
   "limits": {
-    "turnsPerRun": 1,
+    "turnsPerRun": 24,
     "triesPerStory": 3,
     "featuresWaitingForYou": 2,
     "storiesPerFeature": 12,
     "passLinesPerStory": 7,
-    "quietHours": 7
+    "quietHours": 24
   }
 }

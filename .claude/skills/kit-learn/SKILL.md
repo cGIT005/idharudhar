@@ -18,5 +18,3 @@ For each one, take the strongest fix that is cheap enough, in this order:
 Then look the other way. Which rule, check or instruction caught nothing and only cost time? Propose taking it out. `CLAUDE.md` stays under 40 lines.
 
 Show the owner a short list: what kept going wrong, the fix, the file. Make the ones they agree with on a branch and open a pull request. It changes the rules, so the "rules-guard" check will be red, and only the owner can let it through.
-
-If the last feature went from approval to merge with no more than one failed try, suggest raising `turnsPerRun` in `kit/config.json`: 1, then 3, then 8. If one went badly, suggest going back down.

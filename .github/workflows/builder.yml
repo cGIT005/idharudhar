@@ -5,7 +5,7 @@ on:
   issues: { types: [labeled] }          # you approved a plan
   issue_comment: { types: [created] }   # you replied where your reply was needed
   pull_request: { types: [closed] }     # you merged a feature
-  schedule: [{ cron: '23 */3 * * *' }]  # a clock, in case a run was lost or Claude's limit was reached
+  schedule: [{ cron: '23 */3 * * *' }]  # a clock, in case a run was lost or Claude's limit was reached. GitHub is often hours late with it
   workflow_dispatch: {}                 # you pressed Run
 
 # One builder at a time. Later runs wait in line, none is dropped.
@@ -41,7 +41,7 @@ jobs:
     if: needs.look.outputs.turns != '[]'
     strategy:
       max-parallel: 1
-      fail-fast: true   # if Claude itself stops (its limit, its sign-in), the other turns stop too
+      fail-fast: true   # at Claude's limit, at a dead sign-in, or when it stops twice in a row, the other turns are dropped
       matrix: { turn: '${{ fromJSON(needs.look.outputs.turns) }}' }
     runs-on: ubuntu-latest
     timeout-minutes: 100
@@ -59,8 +59,9 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
 
       - name: Get the machine ready
+        id: ready
         if: steps.pick.outputs.kind != 'none'
-        continue-on-error: ${{ steps.pick.outputs.merge == 'has conflicts' }}   # Claude solves those first, then installs
+        continue-on-error: true   # Claude repairs what broke it: a conflict with main, or its own last change
         run: node kit/check.mjs --install
 
       # Claude's GitHub access lasts one hour, so a build step has to end well before that.
@@ -107,7 +108,7 @@ jobs:
 
       - name: Test the whole feature as a user
         id: test
-        if: steps.pick.outputs.kind == 'test'
+        if: steps.pick.outputs.kind == 'test' && steps.ready.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 45
         uses: anthropics/claude-code-action@v1
@@ -126,6 +127,7 @@ jobs:
         with: { name: 'proof-${{ steps.pick.outputs.kind }}-${{ steps.pick.outputs.number }}-${{ github.run_id }}-${{ matrix.turn }}', path: .kit-run/shots, if-no-files-found: ignore, include-hidden-files: true }
 
       - name: Record the result
+        id: settle
         if: always() && steps.pick.outputs.job != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,5 +144,5 @@ jobs:
 
       - name: Update the status page
         if: always() && steps.pick.outputs.job != ''
-        env: { GH_TOKEN: '${{ github.token }}', KIT_JOB: '${{ steps.pick.outputs.job }}', TURN_TAKEN: 'true' }
+        env: { GH_TOKEN: '${{ github.token }}', KIT_JOB: '${{ steps.pick.outputs.job }}', TURN_TAKEN: 'true', SETTLED: '${{ steps.settle.outcome }}' }
         run: node "$JUDGE/kit/status.mjs"

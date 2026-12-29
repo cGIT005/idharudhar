@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ROBOT, isPerson, isProtected, isTestFile, loadConfig, passLines, planHash, readState, section, tickAll } from '../lib.mjs';
 import { runAll } from '../check.mjs';
 import { buildStatus, rememberTurn } from '../status.mjs';
-import { judgeFeature, judgeStory, nextItem, planProblems, prFindings, whyItStopped } from '../rules.mjs';
+import { judgeFeature, judgeStory, nextItem, planProblems, prFindings, turnsAhead, whyItStopped, worthGoingOn } from '../rules.mjs';
 
 const limits = { turnsPerRun: 1, triesPerStory: 3, featuresWaitingForYou: 2, storiesPerFeature: 12, passLinesPerStory: 7, quietHours: 7 };
 const config = { checks: [{ name: 'tests', run: 'x' }], limits, protected: ['.claude/', 'kit/', 'CLAUDE.md'], testFiles: ['**/*.test.*', '**/tests/**'] };
@@ -75,6 +79,21 @@ test('two finished features waiting: no new one starts, a started one goes on', 
   assert.match(next(done(1), done(2), feature(3)).reason, /2 finished features wait/);
   assert.equal(next(done(1), done(2), feature(3, { stories: [closed(30), open(31)] })).number, 31);
   assert.equal(next(done(1), feature(3)).number, 30);
+});
+
+test('a run plans turns for all the work that can be done now, and for nothing else', () => {
+  const plan = (most, ...features) => turnsAhead({ mainRed: null, features }, { ...config, limits: { ...limits, turnsPerRun: most } });
+  const stuck = { labels: [{ name: 'needs-you' }] }; const done = (n) => feature(n, { stories: [closed(n * 10)], pr: pr(), memory: { testedSha: 'h1' } });
+  assert.equal(plan(24), 0); assert.equal(plan(24, feature(1, { approval: { ok: false, reason: 'waiting-for-approval' } })), 0);
+  assert.equal(plan(24, feature(1, { stories: [open(10), open(11, { waitsFor: [10] }), open(12, stuck), closed(13)] })), 6, 'two open stories, each twice, and two final tests');
+  assert.equal(plan(24, feature(1), feature(2)), 8); assert.equal(plan(24, feature(1), feature(2, { waitsFor: [1] })), 4); assert.equal(plan(5, feature(1), feature(2)), 5);
+  assert.equal(plan(24, feature(1, { stories: [closed(10)], pr: pr() })), 4); assert.equal(plan(24, feature(1, { stories: [open(10, stuck)] })), 0);
+  assert.equal(plan(24, done(1), done(2), feature(3)), 0, 'two finished ones wait for you'); assert.equal(plan(24, done(1), feature(3)), 4);
+  assert.equal(turnsAhead({ mainRed: 'url', features: [feature(1)] }, config), 0);
+});
+test('one hiccup does not end a run, a second in a row does, and so does a limit or a dead sign-in', () => {
+  assert.ok(worthGoingOn(null)); assert.ok(worthGoingOn(undefined)); assert.ok(worthGoingOn({ cause: 'unknown', stops: 1 })); assert.ok(!worthGoingOn({ cause: 'review', stops: 2 }));
+  assert.ok(!worthGoingOn({ cause: 'limit', stops: 0 })); assert.ok(!worthGoingOn({ cause: 'sign-in', stops: 1 }));
 });
 
 const good = { head: 'abc', hasWork: true, touchedRules: [], checks: [{ name: 'tests', ok: true }] };
@@ -188,4 +207,12 @@ test('a plan limit never calls you by itself, a dead sign-in does at once, other
   assert.equal(calls(stop({}, 'sign-in')), 1);
   const odd = {}; stop(odd, 'unknown'); stop(odd, 'unknown'); assert.equal(calls(odd), 0); stop(odd, 'unknown'); assert.equal(calls(odd), 1);
   rememberTurn(odd, { job: { kind: 'story', number: 10 }, now: at(1) }); assert.equal(calls(odd), 0);
+  const mixed = {}; for (const cause of ['unknown', 'review', 'tester']) stop(mixed, cause); assert.equal(calls(mixed), 1, 'different reasons in a row count too');
+});
+test('a broken install leaves a note for Claude, and a good one takes it away', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kit-install-')); cpSync(fileURLToPath(new URL('..', import.meta.url)), join(dir, 'kit'), { recursive: true });
+  const install = (command) => { writeFileSync(join(dir, 'kit/config.json'), JSON.stringify({ ...loadConfig(), install: command })); return spawnSync(process.execPath, ['kit/check.mjs', '--install'], { cwd: dir }).status; };
+  const note = join(dir, '.kit-run/install-failed.txt');
+  assert.equal(install('echo no such package && exit 4'), 1); assert.match(readFileSync(note, 'utf8'), /no such package/);
+  assert.equal(install('exit 0'), 0); assert.ok(!existsSync(note)); rmSync(dir, { recursive: true, force: true });
 });

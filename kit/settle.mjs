@@ -24,9 +24,9 @@ if (job.kind === 'test') settleTest();
 
 if (stopped) {
   // A run that broke down says nothing about the story, so it does not use up one of its tries.
-  console.log(`::error title=The builder stopped::${stopped.text}`);
+  // Whether the next turn still starts is up to status.mjs, which remembers how often this happened in a row.
+  console.log(`::warning title=The builder stopped::${stopped.text}`);
   writeFileSync('.kit-run/stopped.json', JSON.stringify({ ...stopped, url: link }));
-  process.exitCode = 1;
 }
 
 function settleStory() {

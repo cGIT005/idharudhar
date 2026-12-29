@@ -33,10 +33,10 @@ The issue called "Status" shows where everything stands and mentions you when so
 | Setting | Means | Starts at |
 |---|---|---|
 | `model` | Which Claude builds, reviews and tests. Without it, GitHub's runs would get a smaller one than your own sessions | `opus` |
-| `turnsPerRun` | Pieces of work per run. Raise it once a whole feature has gone through | 1 |
+| `turnsPerRun` | The most pieces of work in one run. A run plans for all approved work, so one start carries a whole feature through. With 1, you can look at each piece before the next one starts, but GitHub's clock is often hours late with it | 24 |
 | `triesPerStory` | Failed tries before it asks you | 3 |
 | `featuresWaitingForYou` | Finished features that may wait before no new one starts | 2 |
-| `quietHours` | Hours without progress before the Status page says so | 7 |
+| `quietHours` | Hours without progress before the Status page says so | 24 |
 
 ## Checking the kit itself
 

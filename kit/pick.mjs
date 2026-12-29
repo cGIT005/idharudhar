@@ -2,7 +2,7 @@
 //   node kit/pick.mjs --look   how many turns this run should take (also reads your replies)
 //   node kit/pick.mjs          the next piece of work, for one turn
 import { LABEL, ROBOT, api, apiAll, branchOf, dropLabel, git, isOurs, loadConfig, output, passLines, readState, repoName, saveRun, section, speaksForOwner, writeState } from './lib.mjs';
-import { nextItem } from './rules.mjs';
+import { nextItem, turnsAhead } from './rules.mjs';
 import { takeSnapshot } from './snapshot.mjs';
 
 const config = loadConfig();
@@ -11,9 +11,9 @@ const snapshot = takeSnapshot({ write: true });
 const item = nextItem(snapshot, config);
 
 if (look) {
-  const turns = item.kind === 'none' ? [] : Array.from({ length: config.limits.turnsPerRun }, (_, i) => i + 1);
+  const turns = Array.from({ length: turnsAhead(snapshot, config) }, (_, i) => i + 1);
   output({ turns });
-  console.log(item.kind === 'none' ? `Nothing to do: ${item.reason}` : `Next: ${item.kind} #${item.number} ${item.title}. Turns this run: ${turns.length}.`);
+  console.log(item.kind === 'none' ? `Nothing to do: ${item.reason}` : `Next: ${item.kind} #${item.number} ${item.title}. This run takes up to ${turns.length} turns.`);
   process.exit(0);
 }
 

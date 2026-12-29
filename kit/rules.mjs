@@ -77,33 +77,45 @@ export function featureStage(feature) {
 
 const isReady = (story) => story.state === 'open' && !has(story, LABEL.needsYou) && story.waitsFor.length === 0;
 
+// The features that may be worked on now, oldest first. Enough finished ones hold back those that haven't started.
+function lineUp(snapshot, config) {
+  const staged = snapshot.features.map((feature) => ({ feature, stage: featureStage(feature) }));
+  const waiting = staged.filter(({ stage }) => stage === 'waiting').length;
+  const free = staged.filter(({ feature }) => feature.waitsFor.length === 0);
+  const held = ({ feature, stage }) =>
+    stage === 'building' && !feature.pr && feature.stories.every((s) => s.state !== 'closed') && waiting >= config.limits.featuresWaitingForYou;
+  return { staged, waiting, heldBack: free.some(held), ready: free.filter((f) => !held(f)) };
+}
+
 export function nextItem(snapshot, config) {
   const none = (reason) => ({ kind: 'none', reason });
   if (config.checks.length === 0) return none('No checks are set up, so nothing could be proven. Run /kit-setup first.');
   if (snapshot.mainRed) return none('The checks on main are failing. Nothing new is built on top of that.');
 
-  const staged = snapshot.features.map((feature) => ({ feature, stage: featureStage(feature) }));
-  const waiting = staged.filter(({ stage }) => stage === 'waiting').length;
-  let heldBack = false;
-
-  for (const { feature, stage } of staged) {
-    if (feature.waitsFor.length > 0) continue;
+  const { staged, waiting, heldBack, ready } = lineUp(snapshot, config);
+  for (const { feature, stage } of ready) {
     const item = (kind, extra = {}) => ({ kind, feature: feature.number, number: feature.number, title: feature.title, ...extra });
     if (stage === 'change-asked') return item('change');
     if (stage === 'behind') return item('refresh');
     if (stage === 'to-test') return item('test');
-    if (stage !== 'building') continue;
-    const started = Boolean(feature.pr) || feature.stories.some((s) => s.state === 'closed');
-    if (!started && waiting >= config.limits.featuresWaitingForYou) {
-      heldBack = true;
-      continue;
-    }
-    const story = feature.stories.find(isReady);
+    const story = stage === 'building' && feature.stories.find(isReady);
     if (story) return item('story', { number: story.number, title: story.title });
   }
   if (heldBack) return none(`${waiting} finished features wait for your OK, so no new one starts.`);
   if (staged.some(({ stage }) => stage === 'building')) return none('Every open story waits for an answer from you, or for a story that does.');
   return none('No approved work is left.');
+}
+
+// How many turns a run takes. GitHub wants the number before the run starts, and its clock can't be trusted to start the next one:
+// it comes hours late, or not at all. So this counts generously. A turn that finds nothing left to do ends within a minute.
+export function turnsAhead(snapshot, config) {
+  if (nextItem(snapshot, config).kind === 'none') return 0;
+  const turns = lineUp(snapshot, config).ready.map(({ feature, stage }) => {
+    if (['change-asked', 'behind', 'to-test'].includes(stage)) return 4; // once more, a repair, and the test again
+    if (stage !== 'building') return 0;
+    return 2 * feature.stories.filter((s) => s.state === 'open' && !has(s, LABEL.needsYou)).length + 2; // a second try for each, and two final tests
+  });
+  return Math.min(config.limits.turnsPerRun, turns.reduce((sum, n) => sum + n, 0));
 }
 
 // ---------- 3. Is the story done? ----------
@@ -188,6 +200,9 @@ export function judgeFeature({ stories, verdict, headBefore, headAfter, log = ''
   if (missing.length) return { outcome: 'incomplete', reopen: [], byHand, missing, small };
   return { outcome: 'done', reopen: [], byHand, missing, small };
 }
+
+// A limit or a dead sign-in won't change by trying again, so the run ends there. Anything else gets one more try first.
+export const worthGoingOn = (builder) => !builder || (!['limit', 'sign-in'].includes(builder.cause) && builder.stops < 2);
 
 // ---------- 5. Did Claude change its own rules or switch off a test? ----------
 

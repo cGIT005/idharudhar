@@ -47,4 +47,4 @@ Deploy it to a test address, never to the public one, and open it there. Real de
 
 ## Finish
 
-Tell the owner in a few lines: the test address, the six results, what is still open, and that the next step is `/kit-plan` with the first feature. Leave `turnsPerRun` at 1 until one whole feature has been merged.
+Tell the owner in a few lines: the test address, the six results, what is still open, and that the next step is `/kit-plan` with the first feature.

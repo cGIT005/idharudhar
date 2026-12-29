@@ -16,7 +16,7 @@ A script picked this work, put you on the right branch and wrote what you need i
 - `.kit-run/feature.md`, and `.kit-run/owner-said.md` if it exists. The owner's later words win over the story.
 - `docs/app-rules.md`, `docs/decisions.md`, then the code you will touch
 
-If `merge` is "has conflicts", solve them first, keeping what both sides meant, commit, and run `node kit/check.mjs --install`. Then run `node kit/check.mjs`. If something fails before you have changed anything, find out why first.
+If `merge` is "has conflicts", solve them first, keeping what both sides meant, and commit. If that happened, or if `.kit-run/install-failed.txt` exists, run `node kit/check.mjs --install` and repair whatever stops it. Then run `node kit/check.mjs`. If something fails before you have changed anything, find out why first.
 
 ## A story
 

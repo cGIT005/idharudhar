@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { LABEL, api, apiAll, comment, loadConfig, locksOnMain, readRun, repoName, runLink } from './lib.mjs';
-import { featureStage, needsYou, nextItem } from './rules.mjs';
+import { featureStage, needsYou, nextItem, worthGoingOn } from './rules.mjs';
 import { takeSnapshot } from './snapshot.mjs';
 
 const NOTE = /<!-- kit-status (\{.*\}) -->/;
@@ -50,8 +50,8 @@ export function rememberTurn(memory, { job, stopped, url, now = new Date() }) {
   const what = `${job.kind} #${job.number}`;
   memory.lastTurn = { at: now.toISOString(), text: stopped ? `${what} stopped: ${stopped.text}` : what, url };
   if (stopped) {
-    const same = memory.builder?.cause === stopped.cause;
-    memory.builder = { cause: stopped.cause, text: stopped.text, url, stops: stopped.cause === 'limit' ? 0 : (same ? memory.builder.stops : 0) + 1, since: same ? memory.builder.since : now.toISOString() };
+    const before = memory.builder; // empty again as soon as one turn goes well
+    memory.builder = { cause: stopped.cause, text: stopped.text, url, stops: (before?.stops ?? 0) + (stopped.cause === 'limit' ? 0 : 1), since: before?.since ?? now.toISOString() };
   } else {
     memory.builder = null;
     memory.lastMoved = now.toISOString();
@@ -67,8 +67,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [issue] = apiAll(`issues?state=open&labels=${LABEL.status}`);
   const memory = JSON.parse(issue?.body?.match(NOTE)?.[1] ?? '{}');
   if (!print && process.env.TURN_TAKEN === 'true') {
-    const stopped = existsSync('.kit-run/stopped.json') ? JSON.parse(readFileSync('.kit-run/stopped.json', 'utf8')) : null;
+    let stopped = existsSync('.kit-run/stopped.json') ? JSON.parse(readFileSync('.kit-run/stopped.json', 'utf8')) : null;
+    if (process.env.SETTLED === 'failure') stopped = { cause: 'unknown', text: 'The result of a turn could not be recorded. Open the run to see why.' };
     rememberTurn(memory, { job: readRun('job.json'), stopped, url: runLink() });
+    if (!worthGoingOn(memory.builder)) process.exitCode = 1; // red ends the run, and GitHub's clock tries again later
   }
   const locks = locksOnMain();
   const { text, list } = buildStatus({ snapshot, config, memory, merged, locked: locks.checks && locks.approval });
