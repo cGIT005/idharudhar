@@ -59,7 +59,8 @@ try {
   }
 } finally {
   if (pr) api('PATCH', `pulls/${pr.number}`, { state: 'closed' }, { allow: [422] });
-  git(['push', '-q', 'origin', '--delete', BRANCH], { allowFail: true });
+  const deleted = git(['push', '-q', 'origin', '--delete', BRANCH], { allowFail: true }).code === 0;
+  if (pr && !deleted) console.log(`NOTE    The test branch ${BRANCH} could not be deleted from here. Delete it on GitHub.`);
   git(['worktree', 'remove', '--force', copy], { allowFail: true });
   rmSync(copy, { recursive: true, force: true });
 }
