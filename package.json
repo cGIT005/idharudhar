@@ -1,0 +1,11 @@
+{
+  "name": "split-the-bill",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

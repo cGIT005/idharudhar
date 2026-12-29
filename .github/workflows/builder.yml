@@ -1,0 +1,142 @@
+# Builds approved work, one piece at a time. Scripts choose the work and judge the result. Claude only builds, reviews and tests.
+name: builder
+
+on:
+  issues: { types: [labeled] }          # you approved a plan
+  issue_comment: { types: [created] }   # you replied where your reply was needed
+  pull_request: { types: [closed] }     # you merged a feature
+  schedule: [{ cron: '23 */3 * * *' }]  # a clock, in case a run was lost or Claude's limit was reached
+  workflow_dispatch: {}                 # you pressed Run
+
+# One builder at a time. Later runs wait in line, none is dropped.
+concurrency: { group: builder, queue: max }
+
+permissions: { contents: read }
+
+env: { JUDGE: /tmp/kit-from-main }
+
+jobs:
+  look:
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'approved') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' && github.event.sender.type == 'User' && contains(github.event.issue.labels.*.name, 'needs-you') &&
+       (github.event.repository.private || contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, issues: write, pull-requests: write, checks: read }
+    outputs: { turns: '${{ steps.look.outputs.turns }}' }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main }
+      - id: look
+        run: node kit/pick.mjs --look
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: node kit/status.mjs
+        env: { GH_TOKEN: '${{ github.token }}' }
+
+  turn:
+    needs: look
+    if: needs.look.outputs.turns != '[]'
+    strategy:
+      max-parallel: 1
+      fail-fast: true   # if Claude itself stops (its limit, its sign-in), the other turns stop too
+      matrix: { turn: '${{ fromJSON(needs.look.outputs.turns) }}' }
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions: { contents: read, issues: write, pull-requests: write, checks: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, fetch-depth: 0 }
+
+      - name: Choose the work
+        id: pick
+        run: node kit/pick.mjs
+        env: { GH_TOKEN: '${{ github.token }}' }
+
+      - name: Get the machine ready
+        if: steps.pick.outputs.kind != 'none'
+        continue-on-error: ${{ steps.pick.outputs.merge == 'has conflicts' }}   # Claude solves those first, then installs
+        run: node kit/check.mjs --install
+
+      # Claude's GitHub access lasts one hour, so a build step has to end well before that.
+      - name: Build
+        id: build
+        if: contains(fromJSON('["story", "change", "refresh"]'), steps.pick.outputs.kind)
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A run that starts from a pull request opened by Claude would otherwise be refused `node`, `npm` and the like.
+          # Safe here: only people who may change this repository can start a run, and it only works on Claude's own branches.
+          restrict_untrusted_prs: 'false'
+          prompt: /kit-build ${{ steps.pick.outputs.kind }} ${{ steps.pick.outputs.number }}
+          claude_args: --max-turns 200
+
+      # The judge always comes fresh from main, so the branch can't change how it is judged.
+      - name: Check the work on a clean copy
+        id: verify
+        if: steps.build.outcome != 'skipped'
+        env:
+          KIT_JOB: ${{ steps.pick.outputs.job }}
+          GH_TOKEN: ${{ github.token }}   # git needs it if the build step was cut off. The app's own code never gets it.
+        run: |
+          git fetch -q origin main
+          rm -rf "$JUDGE" && mkdir -p "$JUDGE"
+          git archive FETCH_HEAD kit | tar -x -C "$JUDGE"
+          node "$JUDGE/kit/verify.mjs"
+
+      - name: Review by a second Claude that can only read
+        id: review
+        if: steps.pick.outputs.kind == 'story' && steps.verify.outputs.ok == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: /kit-review ${{ steps.pick.outputs.number }}
+          claude_args: >-
+            --tools Read,Grep,Glob --max-turns 60
+            --json-schema '{"type":"object","required":["lines","problems"],"properties":{"lines":{"type":"array","items":{"type":"object","required":["line","verdict","evidence"],"properties":{"line":{"type":"integer"},"verdict":{"enum":["met","not_met","cannot_tell"]},"evidence":{"type":"string"}}}},"problems":{"type":"array","items":{"type":"object","required":["what","where","why_it_matters"],"properties":{"what":{"type":"string"},"where":{"type":"string"},"why_it_matters":{"type":"string"}}}}}}'
+
+      - name: Test the whole feature as a user
+        id: test
+        if: steps.pick.outputs.kind == 'test'
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          restrict_untrusted_prs: 'false'
+          prompt: /kit-test ${{ steps.pick.outputs.number }}
+          claude_args: >-
+            --disallowedTools Edit,NotebookEdit --max-turns 200
+            --json-schema '{"type":"object","required":["lines","problems"],"properties":{"lines":{"type":"array","items":{"type":"object","required":["story","line","verdict","evidence"],"properties":{"story":{"type":"integer"},"line":{"type":"integer"},"verdict":{"enum":["met","not_met","cannot_tell"]},"evidence":{"type":"string"}}}},"problems":{"type":"array","items":{"type":"object","required":["story","what","where","why_it_matters"],"properties":{"story":{"type":"integer"},"what":{"type":"string"},"where":{"type":"string"},"why_it_matters":{"type":"string"}}}}}}'
+
+      - name: Keep the screenshots
+        if: always() && steps.pick.outputs.job != ''
+        uses: actions/upload-artifact@v7
+        with: { name: 'proof-${{ steps.pick.outputs.kind }}-${{ steps.pick.outputs.number }}-${{ github.run_id }}-${{ matrix.turn }}', path: .kit-run/shots, if-no-files-found: ignore, include-hidden-files: true }
+
+      - name: Record the result
+        if: always() && steps.pick.outputs.job != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIT_JOB: ${{ steps.pick.outputs.job }}
+          KIT_VERIFY: ${{ steps.verify.outputs.result }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          REVIEW: ${{ steps.review.outputs.structured_output }}
+          TEST: ${{ steps.test.outputs.structured_output }}
+          CLAUDE_LOG: ${{ steps.test.outputs.execution_file || steps.review.outputs.execution_file || steps.build.outputs.execution_file }}
+        run: |
+          git fetch -q origin main
+          rm -rf "$JUDGE" && mkdir -p "$JUDGE"
+          git archive FETCH_HEAD kit | tar -x -C "$JUDGE"
+          node "$JUDGE/kit/settle.mjs"
+
+      - name: Update the status page
+        if: always() && steps.pick.outputs.job != ''
+        env: { GH_TOKEN: '${{ github.token }}', KIT_JOB: '${{ steps.pick.outputs.job }}', TURN_TAKEN: 'true' }
+        run: node "$JUDGE/kit/status.mjs"

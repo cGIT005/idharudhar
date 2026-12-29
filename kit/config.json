@@ -1,0 +1,43 @@
+{
+  "install": "npm ci",
+  "checks": [
+    {
+      "name": "tests",
+      "run": "node --test tests/*.test.mjs"
+    }
+  ],
+  "start": "node server.mjs",
+  "protected": [
+    ".claude/",
+    ".github/",
+    "kit/",
+    "CLAUDE.md",
+    "docs/app-rules.md",
+    "**/tsconfig*.json",
+    "**/eslint.config.*",
+    "**/.eslintrc*",
+    "**/.eslintignore",
+    "**/biome.json*",
+    "**/vitest.config.*",
+    "**/jest.config.*",
+    "**/playwright.config.*",
+    "**/ruff.toml",
+    "**/lint.xml",
+    "**/detekt*.yml"
+  ],
+  "testFiles": [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**",
+    "**/tests/**",
+    "**/androidTest/**"
+  ],
+  "limits": {
+    "turnsPerRun": 1,
+    "triesPerStory": 3,
+    "featuresWaitingForYou": 2,
+    "storiesPerFeature": 12,
+    "passLinesPerStory": 7,
+    "quietHours": 7
+  }
+}

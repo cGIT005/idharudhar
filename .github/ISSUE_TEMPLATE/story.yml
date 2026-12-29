@@ -1,0 +1,18 @@
+name: Story
+description: One small step of a feature. Usually /kit-plan writes these for you.
+labels: [story]
+body:
+  - type: textarea
+    attributes: { label: Story, placeholder: 'As a …, I can …, so that …' }
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Passes when
+      description: One line each. Say what someone would see, with real values.
+      placeholder: '- [ ] Entering 5 digits shows "Enter a 6-digit PIN code" and nothing is saved'
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Not in this story }
+  - type: textarea
+    attributes: { label: Proof, placeholder: 'What will show that it works' }
+    validations: { required: true }

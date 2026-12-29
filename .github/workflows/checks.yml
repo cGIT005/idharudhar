@@ -1,0 +1,19 @@
+# The same checks Claude runs, on GitHub's own clean machine. Main can't take a pull request unless this is green.
+name: checks
+
+on:
+  pull_request: { types: [opened, synchronize, reopened] }
+  push: { branches: [main] }
+
+permissions: { contents: read }
+
+concurrency: { group: 'checks-${{ github.ref }}', cancel-in-progress: true }
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: node kit/check.mjs --install
+      - run: node kit/check.mjs

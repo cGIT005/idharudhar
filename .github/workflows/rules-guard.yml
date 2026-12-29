@@ -1,0 +1,19 @@
+# Turns red when Claude changed its own rules, deleted a test or switched one off. Then only you can let it through.
+# It runs from main and never runs the pull request's code, so a pull request can't change it.
+name: rules-guard
+
+on:
+  pull_request_target: { types: [opened, synchronize, reopened, ready_for_review] }
+
+permissions: { contents: read, pull-requests: read, statuses: write }
+
+jobs:
+  look:
+    name: look for weakened rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, persist-credentials: false }
+      - run: node kit/guard-pr.mjs
+        env: { GH_TOKEN: '${{ github.token }}', PR: '${{ github.event.pull_request.number }}' }
