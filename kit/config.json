@@ -7,6 +7,7 @@
     }
   ],
   "start": "node server.mjs",
+  "model": "opus",
   "protected": [
     ".claude/",
     ".github/",

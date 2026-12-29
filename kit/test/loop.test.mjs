@@ -54,7 +54,7 @@ function turn({ claude = () => {}, buildOutcome = 'success', review = null, test
   const settled = kit('settle.mjs', [], { ...more, BUILD_OUTCOME: buildOutcome, REVIEW: reviewer ? JSON.stringify(reviewer) : '', TEST: tested ? JSON.stringify(tested(job)) : '', CLAUDE_LOG: logFile }, join(judge, 'kit'));
   const status = kit('status.mjs', [], { ...more, TURN_TAKEN: 'true' }, join(judge, 'kit')); assert.equal(status.code, 0, status.text);
   rmSync(join(work, '.kit-run'), { recursive: true, force: true });
-  return { ...job, settled, status: status.text, verifiedOk: verified.out.ok };
+  return { ...job, settled, status: status.text, verifiedOk: verified.out.ok, fullLog: picked.out.fullLog, model: picked.out.model };
 }
 const allMet = (count) => ({ lines: Array.from({ length: count }, (_, i) => ({ line: i + 1, verdict: 'met', evidence: 'a.test.js:1' })), problems: [] });
 const allSeen = (job) => ({ lines: job.stories.flatMap((s) => s.lines.map((_, i) => ({ story: s.number, line: i + 1, verdict: 'met', evidence: 'saw it' }))), problems: [] });
@@ -108,16 +108,21 @@ test('2. nothing is built before a person approves, and a robot\'s approval does
   as('che', 'DELETE', 'issues/1/labels/approved'); as('che', 'POST', 'issues/1/labels', { labels: ['approved'] });
   assert.deepEqual(look(), [1]);
 });
-test('3. a story that holds up is closed by the script, with its boxes ticked', () => {
+test('3. a try that pushed nothing leaves no trace: the next one starts from main as it is by then', () => {
+  turn(); assert.match(words(2), /Try 1 of 3/);
+  git('checkout', '-q', '-f', 'main'); writeFileSync(join(work, 'moved.txt'), 'x'); git('add', '-A'); git('commit', '-q', '-m', 'Main moved'); git('push', '-q', 'origin', 'main');
+  assert.equal(turn().baseSha, git('rev-parse', 'origin/main'));
+});
+test('3b. a story that holds up is closed by the script, with its boxes ticked', () => {
   const t = turn({ claude: build({ 'src/a.mjs': 'export const a = 1;\n', 'tests/a.test.mjs': OK }) });
-  assert.equal(t.number, 2, t.settled.text); assert.equal(t.settled.code, 0, t.settled.text);
+  assert.equal(t.number, 2, t.settled.text); assert.equal(t.settled.code, 0, t.settled.text); assert.equal(t.fullLog, 'false', 'strangers could read it'); assert.equal(t.model, 'opus');
   assert.equal(issue(2).state, 'closed'); assert.ok(!issue(2).body.includes('[ ]')); assert.deepEqual(labels(2), ['story']);
   assert.match(pull().body, /Closes #1/); assert.match(pull().body, /\[x\] Ask number/); assert.match(pull().body, /Not ready to merge/);
 });
-test('4. ticked boxes did not undo the approval', () => assert.deepEqual(look(), [1]));
+test('4. ticked boxes did not undo the approval', () => { change((d) => { d.repo.private = true; }); assert.deepEqual(look(), [1]); });
 test('5. a failing check costs a try and says why', () => {
   const t = turn({ claude: build({ 'tests/b.test.mjs': "throw new Error('code never arrives');\n" }) });
-  assert.equal(t.number, 3); assert.equal(issue(3).state, 'open'); assert.match(words(3), /Try 1 of 3[\s\S]*code never arrives/);
+  assert.equal(t.number, 3); assert.equal(issue(3).state, 'open'); assert.match(words(3), /Try 1 of 3[\s\S]*code never arrives/); assert.equal(t.fullLog, 'true');
 });
 test('6. Claude\'s limit stops the run, costs no try, and the story goes on later', () => {
   const t = turn({ buildOutcome: 'failure', log: JSON.stringify([{ type: 'result', result: "You've hit your weekly limit · resets 2am" }]) });
@@ -180,7 +185,13 @@ test('15. what the final test finds goes back to its own story', () => {
   assert.equal(turn({ claude: build({ 'src/g.mjs': '1;\n' }) }).number, 4); assert.equal(issue(4).state, 'closed');
 });
 test('16. a passed final test makes the pull request ready and calls you once', () => {
-  const t = turn({ tested: (job) => { const all = allSeen(job); all.lines[0].verdict = 'cannot_tell'; all.lines[0].evidence = 'Needs a real SMS: sign in with your own phone.'; return all; } });
+  const t = turn({ tested: (job) => {
+    assert.match(readFileSync(join(work, '.kit-run/found-before.md'), 'utf8'), /Page stayed blank/, 'the tester knows what earlier tests found');
+    const all = allSeen(job); all.lines[0].verdict = 'cannot_tell'; all.lines[0].evidence = 'Needs a real SMS: sign in with your own phone.';
+    all.problems = [{ story: job.stories[0].number, what: 'The button is a bit small', where: 'first screen', why_it_matters: 'looks', must_fix: false }]; return all;
+  } });
+  assert.doesNotMatch(words(pull().number), /Ready for review/); assert.match(pull().body, /<summary>What the tester did[\s\S]*saw it/);
+  assert.match(pull().body, /Small things the test noticed\n\n- The button is a bit small \(first screen\)/);
   assert.equal(t.kind, 'test'); assert.equal(pull().draft, false); assert.ok(labels(pull().number).includes('needs-you'));
   assert.match(pull().body, /Check these yourself before you merge[\s\S]*real SMS/); assert.match(t.status, /Finished: Sign in/);
   const status = db().issues.find((i) => i.title === 'Status').number; const calls = words(status).match(/Finished: Sign in/g).length;
@@ -193,7 +204,8 @@ test('17. your comment on the finished feature is built and tested again', () =>
   assert.deepEqual(look(), [1]);
   const t = turn({ claude: (job) => { const said = readFileSync(join(work, '.kit-run/owner-said.md'), 'utf8'); assert.match(said, /button blue/); assert.doesNotMatch(said, /Send the data/); build({ 'src/h.mjs': 'blue;\n' })(job); } });
   assert.equal(t.kind, 'change', t.text); assert.equal(t.settled.code, 0, t.settled.text); assert.ok(!labels(pull().number).includes('needs-you')); assert.match(pull().body, /Not ready to merge/);
-  assert.equal(turn({ tested: allSeen }).kind, 'test'); assert.ok(labels(pull().number).includes('needs-you'));
+  change((d) => { d.readyRefused = true; d.pulls.at(-1).draft = true; });
+  assert.equal(turn({ tested: allSeen }).kind, 'test'); assert.ok(labels(pull().number).includes('needs-you')); assert.match(words(pull().number), /press "Ready for review" before you merge/);
 });
 test('18. a plan edited after approval stops the building until you approve again', () => {
   as('che', 'POST', 'issues', { title: 'Second', body: 'x', labels: ['feature'] }); const second = db().issues.at(-1).number;

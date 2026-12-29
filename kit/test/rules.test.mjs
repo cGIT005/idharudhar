@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { ROBOT, isPerson, isProtected, isTestFile, loadConfig, passLines, planHash, readState, section, tickAll } from '../lib.mjs';
 import { runAll } from '../check.mjs';
 import { buildStatus, rememberTurn } from '../status.mjs';
@@ -117,6 +118,12 @@ const two = [{ number: 14, body }, { number: 15, body: '### Passes when\n\n- [x]
 const seen = (over = {}) => ({ lines: [[14, 1], [14, 2], [14, 3], [14, 4], [15, 1]].map(([s, line]) => ({ story: s, line, verdict: over[`${s}/${line}`] ?? 'met', evidence: 'e' })), problems: [] });
 const whole = (verdict, over = {}) => judgeFeature({ stories: two, verdict, headBefore: 'x', headAfter: 'x', ...over });
 test('a feature is finished only when every line of every story was seen', () => assert.equal(whole(seen()).outcome, 'done'));
+test('small things are listed for you and do not hold a feature back, and an unclear answer counts as serious', () => {
+  const problem = (must_fix, story = 10) => ({ story, what: 'W', where: 'here', why_it_matters: 'because', ...(must_fix === undefined ? {} : { must_fix }) });
+  const minor = whole({ ...seen(), problems: [problem(false)] }); assert.equal(minor.outcome, 'done'); assert.equal(minor.small.length, 1);
+  assert.equal(whole({ ...seen(), problems: [problem(undefined)] }).outcome, 'again'); assert.equal(whole({ ...seen(), problems: [problem(true)] }).outcome, 'again');
+  const both = whole({ ...seen(), problems: [problem(false, 99), problem(true)] }); assert.equal(both.reopen.length, 1); assert.match(both.reopen[0].findings[1], /^Small: W/);
+});
 test('a tester that skips a line does not finish the feature', () => {
   const partial = seen(); partial.lines.pop();
   const result = whole(partial);
@@ -161,6 +168,13 @@ test('the Status page says so when ready work stands still, but not when there w
   assert.equal(status(idle, 92, feature(1)).list.length, 0);
   assert.match(status(idle, 98, feature(1)).list[0].what, /Nothing has moved for 8 hours/);
   rememberTurn(idle, { job: { kind: 'story', number: 10 }, now: at(99) }); assert.equal(status(idle, 100, feature(1)).list.length, 0);
+});
+test('git gets the workflow\'s key on GitHub\'s machine only, and the app\'s own code never sees it', () => {
+  const ask = (env) => spawnSync(process.execPath, ['--input-type=module', '-e', `import { git } from ${JSON.stringify(new URL('../lib.mjs', import.meta.url).href)}; import { runCheck } from ${JSON.stringify(new URL('../check.mjs', import.meta.url).href)};
+    const find = ['config', '--get', 'http.https://github.com/.extraheader']; console.log(JSON.stringify([git(find, { allowFail: true }).out.trim(), runCheck({ name: 'x', run: 'git ' + find.join(' ') + '; env' }).text]));`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: '/nowhere', GIT_CONFIG_NOSYSTEM: '1', ...env } });
+  const [key, app] = JSON.parse(ask({ GITHUB_ACTIONS: 'true', GH_TOKEN: 'secret-1' }).stdout);
+  assert.equal(key, `AUTHORIZATION: basic ${Buffer.from('x-access-token:secret-1').toString('base64')}`); assert.doesNotMatch(app, /AUTHORIZATION|secret-1/);
+  assert.equal(JSON.parse(ask({ GH_TOKEN: 'secret-1' }).stdout)[0], '', 'on your own computer git uses your own sign-in');
 });
 test('the Status page says plainly when main has no locks, and calls you when they disappear', () => {
   const page = (memory, locked) => buildStatus({ snapshot: { mainRed: null, features: [] }, config, memory, locked, now: at(1) });

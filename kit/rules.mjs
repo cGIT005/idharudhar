@@ -157,9 +157,9 @@ export function judgeStory({ lines, asked, buildFailed, pushed, verify, hasPr, r
 // ---------- 4. Does the whole feature work? ----------
 
 export function judgeFeature({ stories, verdict, headBefore, headAfter, log = '' }) {
-  if (!verdict) return { outcome: 'stopped', why: whyItStopped(log), reopen: [], byHand: [], missing: [] };
+  if (!verdict) return { outcome: 'stopped', why: whyItStopped(log), reopen: [], byHand: [], missing: [], small: [] };
   if (headBefore !== headAfter) {
-    return { outcome: 'stopped', why: { cause: 'tester', text: 'The tester changed the code, so its result does not count.' }, reopen: [], byHand: [], missing: [] };
+    return { outcome: 'stopped', why: { cause: 'tester', text: 'The tester changed the code, so its result does not count.' }, reopen: [], byHand: [], missing: [], small: [] };
   }
   const key = (story, line) => `${story}/${line}`;
   const verdicts = new Map((verdict.lines ?? []).map((l) => [key(l.story, l.line), l]));
@@ -175,13 +175,18 @@ export function judgeFeature({ stories, verdict, headBefore, headAfter, log = ''
       else if (found.verdict !== 'met') byHand.push({ story: story.number, line: i + 1, text: line, why: found.evidence });
     });
   }
-  for (const p of verdict.problems ?? []) {
-    const known = stories.some((s) => s.number === Number(p.story));
-    add(known ? Number(p.story) : stories.at(-1).number, `${p.what} (${p.where}). ${p.why_it_matters}`);
+  // A good tester always finds one more thing, so only what matters holds a feature back. Without a clear "no", it matters.
+  const problems = (verdict.problems ?? []).map((p) => ({ ...p, story: stories.some((s) => s.number === Number(p.story)) ? Number(p.story) : stories.at(-1).number }));
+  const say = (p) => `${p.what} (${p.where}). ${p.why_it_matters}`;
+  for (const p of problems.filter((x) => x.must_fix !== false)) add(p.story, say(p));
+  const small = problems.filter((x) => x.must_fix === false);
+  if (reopen.size) {
+    // The work goes back anyway, so the small things go along instead of getting lost.
+    for (const p of small) add(reopen.has(p.story) ? p.story : [...reopen.keys()][0], `Small: ${say(p)}`);
+    return { outcome: 'again', reopen: [...reopen].map(([number, findings]) => ({ number, findings })), byHand, missing, small: [] };
   }
-  if (reopen.size) return { outcome: 'again', reopen: [...reopen].map(([number, findings]) => ({ number, findings })), byHand, missing };
-  if (missing.length) return { outcome: 'incomplete', reopen: [], byHand, missing };
-  return { outcome: 'done', reopen: [], byHand, missing };
+  if (missing.length) return { outcome: 'incomplete', reopen: [], byHand, missing, small };
+  return { outcome: 'done', reopen: [], byHand, missing, small };
 }
 
 // ---------- 5. Did Claude change its own rules or switch off a test? ----------

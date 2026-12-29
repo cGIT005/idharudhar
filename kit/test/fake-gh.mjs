@@ -13,6 +13,7 @@ const me = db.actors[process.env.FAKE_AS ?? 'actions'];
 
 db.log ??= [];
 if (args[0] === 'pr' && args[1] === 'ready') {
+  if (db.readyRefused) fail(403, 'Resource not accessible by integration (markPullRequestReadyForReview)');
   db.pulls.find((p) => p.number === Number(args[2])).draft = false;
   db.log.push(`ready ${args[2]}`);
   reply();

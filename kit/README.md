@@ -32,6 +32,7 @@ The issue called "Status" shows where everything stands and mentions you when so
 
 | Setting | Means | Starts at |
 |---|---|---|
+| `model` | Which Claude builds, reviews and tests. Without it, GitHub's runs would get a smaller one than your own sessions | `opus` |
 | `turnsPerRun` | Pieces of work per run. Raise it once a whole feature has gone through | 1 |
 | `triesPerStory` | Failed tries before it asks you | 3 |
 | `featuresWaitingForYou` | Finished features that may wait before no new one starts | 2 |

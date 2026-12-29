@@ -1,7 +1,7 @@
 // Chooses the next piece of work. No Claude involved: the same facts always give the same answer.
 //   node kit/pick.mjs --look   how many turns this run should take (also reads your replies)
 //   node kit/pick.mjs          the next piece of work, for one turn
-import { LABEL, api, apiAll, branchOf, dropLabel, git, isOurs, loadConfig, output, passLines, readState, saveRun, section, speaksForOwner, writeState } from './lib.mjs';
+import { LABEL, ROBOT, api, apiAll, branchOf, dropLabel, git, isOurs, loadConfig, output, passLines, readState, repoName, saveRun, section, speaksForOwner, writeState } from './lib.mjs';
 import { nextItem } from './rules.mjs';
 import { takeSnapshot } from './snapshot.mjs';
 
@@ -35,7 +35,8 @@ const feature = snapshot.features.find((f) => f.number === item.feature);
 const target = item.kind === 'story' ? feature.stories.find((s) => s.number === item.number) : feature;
 const memory = item.kind === 'story' ? readState(apiAll(`issues/${item.number}/comments`)) : feature.memory;
 if (item.kind === 'story') {
-  if (!memory.baseSha) {
+  // Without a branch nothing was ever pushed, so the story starts from main as it is now, not as it was at an earlier try.
+  if (!memory.baseSha || !exists) {
     memory.baseSha = git(['rev-parse', 'HEAD']);
     writeState(item.number, memory, 'Building has started.');
   }
@@ -57,10 +58,15 @@ const job = {
   stories: feature.stories.map((s) => ({ number: s.number, title: s.title, state: s.state, lines: passLines(s.body) })),
 };
 saveRun('job.json', job);
-output({ job, merge });
+// What Claude did can hold things the app keeps secret, so the full log is only written where nobody else can read it.
+output({ job, merge, model: config.model, fullLog: String(api('GET', `/repos/${repoName()}`).private === true) });
 saveRun('feature.md', `# ${feature.title} (#${feature.number})\n\n${feature.body}\n`);
 saveRun('stories.md', feature.stories.map((s) => `# ${s.title} (#${s.number}, ${s.state})\n\n${s.body}\n`).join('\n---\n\n'));
 if (item.kind === 'story') saveRun('story.md', `# ${target.title} (#${target.number})\n\n${target.body}\n\n## Earlier comments\n\n${talk(item.number)}\n`);
+if (item.kind === 'test') {
+  const before = feature.stories.flatMap((s) => apiAll(`issues/${s.number}/comments`).filter((c) => c.user?.login === ROBOT && c.body.startsWith('The final test found this:')).map((c) => `## ${s.title} (#${s.number}), ${c.created_at}\n\n${c.body}`));
+  if (before.length) saveRun('found-before.md', `# What earlier tests of this feature found\n\n${before.join('\n\n')}\n`);
+}
 if (feature.pr) saveRun('owner-said.md', `# What the owner said on the pull request\n\nLater words win over the stories.\n\n${ownerSaid(feature.pr) || 'Nothing yet.'}\n`);
 console.log(`${item.kind} #${item.number} "${item.title}" on ${branch}. Merge with main: ${merge}. Story: ${section(target.body, 'Story').split('\n')[0]}`);
 

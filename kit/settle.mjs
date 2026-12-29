@@ -1,7 +1,7 @@
 // Records what one turn achieved. Claude never marks its own work as done: this script does,
 // and only from the clean-copy checks and a second Claude's line-by-line verdict.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { LABEL, api, apiAll, comment, dropLabel, gh, git, has, isRobot, loadConfig, readRun, readState, runLink, tickAll, writeState } from './lib.mjs';
+import { LABEL, api, apiAll, comment, dropLabel, gh, git, has, isRobot, loadConfig, readRun, readState, repoName, runLink, tickAll, writeState } from './lib.mjs';
 import { judgeFeature, judgeStory, whyItStopped } from './rules.mjs';
 import { askYou, loadFeature } from './snapshot.mjs';
 
@@ -110,11 +110,11 @@ function settleTest() {
     tryAgainOrAsk(memory, result.missing.map((m) => `#${m.story} line ${m.line} was not tested: ${m.text}`), 'The final test skipped something');
     return;
   }
-  updatePr(result.byHand, answer('TEST'));
-  const told = comment(feature.pr.number, 'The whole feature passed its final test. Try it, then approve and merge. Or comment here what to change.');
+  updatePr(result, answer('TEST'));
+  const stillDraft = feature.pr.draft && gh(['pr', 'ready', String(feature.pr.number), '--repo', repoName()]).code !== 0;
+  const told = comment(feature.pr.number, `The whole feature passed its final test. Try it, then approve and merge. Or comment here what to change.${stillDraft ? '\n\nGitHub still calls it a draft, so press "Ready for review" before you merge.' : ''}`);
   Object.assign(memory, { testedSha: job.headAtStart, testedAt: told.created_at, testTries: 0 });
   writeState(job.feature, memory, 'The whole feature passed its final test.');
-  if (feature.pr.draft) gh(['pr', 'ready', String(feature.pr.number)]);
   api('POST', `issues/${feature.pr.number}/labels`, { labels: [LABEL.needsYou] });
 }
 
@@ -129,19 +129,21 @@ function tryAgainOrAsk(memory, problems, headline) {
 }
 
 // The pull request text is written from the recorded results, not by the builder.
-function updatePr(byHand = [], tested = null) {
+function updatePr({ byHand = [], small = [] } = {}, tested = null) {
   if (!feature.pr) return;
   const proof = new Map((tested?.lines ?? []).map((l) => [`${l.story}/${l.line}`, l]));
   const now = apiAll(`issues/${job.feature}/sub_issues`);
-  const rows = now.map((s) => {
-    const lines = job.stories.find((j) => j.number === s.number)?.lines ?? [];
-    const seen = lines.map((line, i) => { const p = proof.get(`${s.number}/${i + 1}`); return p ? `  - ${line}: ${p.verdict === 'met' ? `seen (${p.evidence})` : `**check by hand** (${p.evidence})`}` : null; }).filter(Boolean);
-    return [`- [${s.state === 'closed' ? 'x' : ' '}] ${s.title} (#${s.number})`, ...seen].join('\n');
-  });
+  const rows = now.map((s) => `- [${s.state === 'closed' ? 'x' : ' '}] ${s.title} (#${s.number})`);
+  const seen = now.flatMap((s) => (job.stories.find((j) => j.number === s.number)?.lines ?? []).map((line, i) => {
+    const p = proof.get(`${s.number}/${i + 1}`);
+    return p ? `- **${line}** ${p.verdict === 'met' ? '' : 'Check this by hand. '}${p.evidence}` : null;
+  }).filter(Boolean));
   const body = [
     `Closes #${job.feature}`, `## What you get\n\n${rows.join('\n')}`,
     ...(byHand.length ? [`## Check these yourself before you merge\n\n${bullets(byHand.map((b) => `${b.text} (#${b.story}). ${b.why}`))}`] : []),
+    ...(small.length ? [`## Small things the test noticed\n\n${bullets(small.map((p) => `${p.what} (${p.where})`))}\n\nThey don't hold this back. Comment here if you want one changed.`] : []),
     `## State\n\n${tested ? 'Finished. The whole feature was tested as a user would use it.' : 'Being built. Not ready to merge.'}${seeRun}`,
+    ...(seen.length ? [`<details><summary>What the tester did, line by line</summary>\n\n${seen.join('\n')}\n\nThe screenshots are at the bottom of the run, under Artifacts.\n\n</details>`] : []),
   ].join('\n\n');
   api('PATCH', `pulls/${feature.pr.number}`, { body });
 }

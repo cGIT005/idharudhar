@@ -48,6 +48,11 @@ test('a missing sign-in is reported, and so is not being allowed to look', () =>
   change((d) => { d.secrets = []; }); assert.match(run('setup.mjs').text, /MISSING {2}The Claude sign-in/);
   change((d) => { d.secrets = null; }); const r = run('setup.mjs'); assert.match(r.text, /NOTE {5}I can't see from here/); assert.doesNotMatch(r.text, /MISSING {2}The Claude sign-in/);
 });
+test('a missing tool gets a plain message instead of a stack trace', () => {
+  const without = (extra) => spawnSync(process.execPath, [join(work, 'kit/setup.mjs')], { cwd: work, encoding: 'utf8', env: { ...env, KIT_GH: '', PATH: base, ...extra } });
+  const gh = without({}); assert.equal(gh.status, 2); assert.match(gh.stderr, /"gh" is not installed/); assert.doesNotMatch(gh.stderr, /ENOENT|at run/);
+  const git = without({ GITHUB_REPOSITORY: '' }); assert.equal(git.status, 2); assert.match(git.stderr, /use the Git Bash window/);
+});
 test('locks are not made before the checks were green once', () => {
   change((d) => { d.checkRuns = {}; }); const r = run('setup.mjs', '--apply'); assert.equal(r.code, 1); assert.equal(db().rulesets, undefined); assert.match(r.text, /Get the checks green on main first/);
 });

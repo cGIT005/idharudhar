@@ -45,10 +45,13 @@ jobs:
       matrix: { turn: '${{ fromJSON(needs.look.outputs.turns) }}' }
     runs-on: ubuntu-latest
     timeout-minutes: 100
-    permissions: { contents: read, issues: write, pull-requests: write, checks: read, id-token: write }
+    # The scripts need "contents: write" for one thing: GitHub asks for it to mark a finished pull request as ready.
+    # Claude never gets this key. It works with its own.
+    permissions: { contents: write, issues: write, pull-requests: write, checks: read, id-token: write }
     steps:
       - uses: actions/checkout@v7
-        with: { ref: main, fetch-depth: 0 }
+        # Without this, git would go on using the workflow's own read-only key, and Claude's pushes would be refused.
+        with: { ref: main, fetch-depth: 0, persist-credentials: false }
 
       - name: Choose the work
         id: pick
@@ -69,11 +72,12 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: ${{ steps.pick.outputs.fullLog }}
           # A run that starts from a pull request opened by Claude would otherwise be refused `node`, `npm` and the like.
           # Safe here: only people who may change this repository can start a run, and it only works on Claude's own branches.
           restrict_untrusted_prs: 'false'
           prompt: /kit-build ${{ steps.pick.outputs.kind }} ${{ steps.pick.outputs.number }}
-          claude_args: --max-turns 200
+          claude_args: --model ${{ steps.pick.outputs.model }} --max-turns 200
 
       # The judge always comes fresh from main, so the branch can't change how it is judged.
       - name: Check the work on a clean copy
@@ -81,11 +85,10 @@ jobs:
         if: steps.build.outcome != 'skipped'
         env:
           KIT_JOB: ${{ steps.pick.outputs.job }}
-          GH_TOKEN: ${{ github.token }}   # git needs it if the build step was cut off. The app's own code never gets it.
+          GH_TOKEN: ${{ github.token }}   # to read the pushed branch. The app's own code never gets it.
         run: |
-          git fetch -q origin main
           rm -rf "$JUDGE" && mkdir -p "$JUDGE"
-          git archive FETCH_HEAD kit | tar -x -C "$JUDGE"
+          gh api "repos/$GITHUB_REPOSITORY/tarball/main" | tar -xz -C "$JUDGE" --strip-components=1 --wildcards '*/kit/*'
           node "$JUDGE/kit/verify.mjs"
 
       - name: Review by a second Claude that can only read
@@ -96,9 +99,10 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: ${{ steps.pick.outputs.fullLog }}
           prompt: /kit-review ${{ steps.pick.outputs.number }}
           claude_args: >-
-            --tools Read,Grep,Glob --max-turns 60
+            --model ${{ steps.pick.outputs.model }} --tools Read,Grep,Glob --max-turns 60
             --json-schema '{"type":"object","required":["lines","problems"],"properties":{"lines":{"type":"array","items":{"type":"object","required":["line","verdict","evidence"],"properties":{"line":{"type":"integer"},"verdict":{"enum":["met","not_met","cannot_tell"]},"evidence":{"type":"string"}}}},"problems":{"type":"array","items":{"type":"object","required":["what","where","why_it_matters"],"properties":{"what":{"type":"string"},"where":{"type":"string"},"why_it_matters":{"type":"string"}}}}}}'
 
       - name: Test the whole feature as a user
@@ -109,11 +113,12 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: ${{ steps.pick.outputs.fullLog }}
           restrict_untrusted_prs: 'false'
           prompt: /kit-test ${{ steps.pick.outputs.number }}
           claude_args: >-
-            --disallowedTools Edit,NotebookEdit --max-turns 200
-            --json-schema '{"type":"object","required":["lines","problems"],"properties":{"lines":{"type":"array","items":{"type":"object","required":["story","line","verdict","evidence"],"properties":{"story":{"type":"integer"},"line":{"type":"integer"},"verdict":{"enum":["met","not_met","cannot_tell"]},"evidence":{"type":"string"}}}},"problems":{"type":"array","items":{"type":"object","required":["story","what","where","why_it_matters"],"properties":{"story":{"type":"integer"},"what":{"type":"string"},"where":{"type":"string"},"why_it_matters":{"type":"string"}}}}}}'
+            --model ${{ steps.pick.outputs.model }} --disallowedTools Edit,NotebookEdit --max-turns 200
+            --json-schema '{"type":"object","required":["lines","problems"],"properties":{"lines":{"type":"array","items":{"type":"object","required":["story","line","verdict","evidence"],"properties":{"story":{"type":"integer"},"line":{"type":"integer"},"verdict":{"enum":["met","not_met","cannot_tell"]},"evidence":{"type":"string"}}}},"problems":{"type":"array","items":{"type":"object","required":["story","what","where","why_it_matters","must_fix"],"properties":{"must_fix":{"type":"boolean"},"story":{"type":"integer"},"what":{"type":"string"},"where":{"type":"string"},"why_it_matters":{"type":"string"}}}}}}'
 
       - name: Keep the screenshots
         if: always() && steps.pick.outputs.job != ''
@@ -131,9 +136,8 @@ jobs:
           TEST: ${{ steps.test.outputs.structured_output }}
           CLAUDE_LOG: ${{ steps.test.outputs.execution_file || steps.review.outputs.execution_file || steps.build.outputs.execution_file }}
         run: |
-          git fetch -q origin main
           rm -rf "$JUDGE" && mkdir -p "$JUDGE"
-          git archive FETCH_HEAD kit | tar -x -C "$JUDGE"
+          gh api "repos/$GITHUB_REPOSITORY/tarball/main" | tar -xz -C "$JUDGE" --strip-components=1 --wildcards '*/kit/*'
           node "$JUDGE/kit/settle.mjs"
 
       - name: Update the status page

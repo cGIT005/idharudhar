@@ -29,6 +29,8 @@ export function loadConfig(path = join(HERE, 'config.json')) {
   if (!Array.isArray(config.protected) || config.protected.length === 0) {
     problems.push('"protected" must list the files Claude may not change');
   }
+  config.model ??= 'opus';
+  if (!/^[\w.[\]-]+$/.test(config.model)) problems.push('"model" must name a Claude model, like "opus"');
   const limits = config.limits ?? {};
   for (const name of ['turnsPerRun', 'triesPerStory', 'featuresWaitingForYou', 'storiesPerFeature', 'passLinesPerStory', 'quietHours']) {
     if (!Number.isInteger(limits[name]) || limits[name] < 1) problems.push(`limits.${name} must be a whole number, 1 or more`);
@@ -55,14 +57,28 @@ export const isTestFile = (file, config) => (config.testFiles ?? []).some((glob)
 
 // ---------- running commands ----------
 
+const MISSING_TOOL = {
+  gh: 'GitHub\'s command line tool "gh" is not installed here. Get it from https://cli.github.com, open a new window, sign in with "gh auth login" (in Git Bash: "winpty gh auth login"), and run this again.',
+  git: 'Git was not found in this window. On Windows, use the Git Bash window, or get Git from https://git-scm.com.',
+};
+
 export function run(command, args = [], options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options });
+  if (result.error?.code === 'ENOENT' && MISSING_TOOL[command]) { console.error(`\n${MISSING_TOOL[command]}`); process.exit(2); }
   if (result.error) throw result.error;
   return { code: result.status ?? 1, out: result.stdout ?? '', err: result.stderr ?? '' };
 }
 
+// On GitHub's machine these scripts give git the workflow's own key, for one command at a time. It is never saved in the
+// repository's settings, where it would also be used for Claude's pushes, or be found by the app's own code.
+const withKey = () => {
+  if (process.env.GITHUB_ACTIONS !== 'true' || !process.env.GH_TOKEN) return process.env;
+  const basic = Buffer.from(`x-access-token:${process.env.GH_TOKEN}`).toString('base64');
+  return { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}` };
+};
+
 export function git(args, options = {}) {
-  const result = run('git', args, options);
+  const result = run('git', args, { env: withKey(), ...options });
   if (result.code !== 0 && !options.allowFail) {
     throw new Error(`git ${args.join(' ')} failed: ${(result.err || result.out).trim()}`);
   }

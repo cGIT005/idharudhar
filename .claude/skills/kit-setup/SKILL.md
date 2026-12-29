@@ -24,7 +24,7 @@ Build the thinnest version that goes from screen to server to database and back.
 
 If the checks need more than Node (Java, an emulator, a database), add the steps to `.github/workflows/checks.yml` and to the "Get the machine ready" step in `builder.yml`.
 
-Break each check on purpose once and see it go red. A check that can't fail proves nothing.
+Break each check on purpose once and see it go red. A check that can't fail proves nothing. Let browser and phone tests give up after a few seconds: every new test fails once on purpose, and half a minute for each adds up.
 
 ## 4. Put it on GitHub
 
