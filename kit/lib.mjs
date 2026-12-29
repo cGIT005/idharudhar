@@ -84,9 +84,9 @@ export function repoName() {
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-export function api(method, path, body, { allow = [] } = {}) {
+export function api(method, path, body, { allow = [], version = '' } = {}) {
   const full = path.startsWith('/') ? path.slice(1) : `repos/${repoName()}/${path}`;
-  const args = [...GH.slice(1), 'api', '-X', method, full, '-H', 'Accept: application/vnd.github+json'];
+  const args = [...GH.slice(1), 'api', '-X', method, full, '-H', 'Accept: application/vnd.github+json', ...(version ? ['-H', `X-GitHub-Api-Version: ${version}`] : [])];
   if (body !== undefined) args.push('--input', '-');
   for (let attempt = 1; ; attempt += 1) {
     const result = run(GH[0], args, { input: body === undefined ? undefined : JSON.stringify(body) });

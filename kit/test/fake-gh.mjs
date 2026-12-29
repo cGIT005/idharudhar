@@ -63,6 +63,8 @@ on('GET', /^compare\/main\.\.\.(.+)$/, (branch) => reply({ behind_by: db.behind?
 on('GET', /^commits\/([^/]+)\/check-runs$/, (ref) => reply({ check_runs: db.checkRuns?.[ref] ?? [] }));
 on('GET', /^\/user$/, () => reply({ id: 501, ...me }));
 on('GET', /^actions\/secrets$/, () => (db.secrets ? reply({ secrets: db.secrets.map((name) => ({ name })) }) : fail(403, 'Access to this GitHub Actions path is not permitted.')));
+on('GET', /^actions\/policies$/, () => reply({ total_count: (db.policies ?? []).length, policies: db.policies ?? [] }));
+on('POST', /^actions\/policies$/, () => { (db.policies ??= []).push(body); reply(body); });
 on('GET', /^labels$/, () => paged(db.labels ?? []));
 on('POST', /^labels$/, () => { (db.labels ??= []).push(body); reply(body); });
 on('GET', /^rulesets$/, () => (db.freePlan ? fail(403, 'Upgrade to GitHub Pro or make this repository public to enable this feature.') : reply(db.rulesets ?? [])));

@@ -12,6 +12,13 @@ const LABELS = {
   [LABEL.needsYou]: ['d93f0b', 'Waits for your reply or your merge'],
   [LABEL.status]: ['ededed', 'The one page that shows where everything stands'],
 };
+// In a public repository GitHub doesn't start a "pull_request_target" workflow unless the owner allows it (since December 2026).
+// The guard needs that event, because then a pull request can't change the guard. It only reads the pull request, and never runs its code.
+export const GUARD_MAY_START = {
+  name: 'The guard on the rules may start', enforcement: 'active',
+  conditions: { workflow_path: { include: ['.github/workflows/rules-guard.yml'], exclude: [] } },
+  rules: [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request_target'] } }],
+};
 export const LOCKS = ['main: checks must pass', 'main: needs your OK'];
 
 export function locks({ ownerId, actionsAppId }) {
@@ -59,6 +66,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (!labels.has(name) && apply) { api('POST', 'labels', { name, color, description }); labels.add(name); }
   }
   report(Object.keys(LABELS).every((l) => labels.has(l)), 'The labels exist', 'Run with --apply.');
+
+  if (!repo.private) {
+    const options = { allow: [403, 404, 422], version: '2026-03-10' };
+    const allowed = () => api('GET', 'actions/policies', undefined, options).policies?.some((p) => p.name === GUARD_MAY_START.name && p.enforcement === 'active');
+    const made = !allowed() && apply ? api('POST', 'actions/policies', GUARD_MAY_START, options) : null;
+    report(allowed(), 'The guard on the rules may start in a public repository', made?.failed ? `GitHub said: ${made.message}` : 'Run with --apply.');
+  }
 
   let rules = api('GET', 'rulesets', undefined, { allow: [403, 404] });
   if (rules.failed) {

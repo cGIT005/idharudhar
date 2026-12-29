@@ -38,6 +38,12 @@ test('setup changes nothing until told to, then makes labels and both locks, and
 test('on a free plan it says what is missing instead of going on without locks', () => {
   change((d) => { d.freePlan = true; }); const r = run('setup.mjs', '--apply'); assert.equal(r.code, 1); assert.match(r.text, /private repository on a paid plan/);
 });
+test('in a public repository the guard is allowed to start, once, and only the guard', () => {
+  run('setup.mjs', '--apply'); assert.equal(db().policies, undefined, 'a private one needs nothing');
+  change((d) => { d.repo.private = false; }); assert.match(run('setup.mjs').text, /MISSING {2}The guard on the rules may start/); assert.equal(db().policies, undefined);
+  assert.equal(run('setup.mjs', '--apply').code, 0); assert.equal(run('setup.mjs', '--apply').code, 0); assert.equal(db().policies.length, 1);
+  assert.deepEqual(db().policies[0].conditions.workflow_path.include, ['.github/workflows/rules-guard.yml']); assert.deepEqual(db().policies[0].rules[0].parameters.allowed_events, ['pull_request_target']);
+});
 test('a missing sign-in is reported, and so is not being allowed to look', () => {
   change((d) => { d.secrets = []; }); assert.match(run('setup.mjs').text, /MISSING {2}The Claude sign-in/);
   change((d) => { d.secrets = null; }); const r = run('setup.mjs'); assert.match(r.text, /NOTE {5}I can't see from here/); assert.doesNotMatch(r.text, /MISSING {2}The Claude sign-in/);
