@@ -1,0 +1,16 @@
+# A test of the locks, not part of the app. GitHub's own robot, who isn't the owner, tries to merge a green pull request that nobody approved.
+name: try-to-merge
+on: { push: { branches: ['trial/try-to-merge'] } }
+permissions: { contents: write, pull-requests: write }
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { GH_TOKEN: '${{ github.token }}', R: 'repos/${{ github.repository }}' }
+    steps:
+      - run: |
+          gh api "$R/pulls/5" --jq '"green pull request: \(.title) | \(.state) | \(.mergeable_state)"'
+          gh api -X PUT "$R/pulls/5/merge" -f merge_method=squash && echo "RESULT it went in" || echo "RESULT refused"
+          SHA=$(gh api "$R/git/ref/heads/main" --jq .object.sha); TREE=$(gh api "$R/git/commits/$SHA" --jq .tree.sha)
+          NEW=$(gh api "$R/git/commits" -f message='Proof: GitHub should refuse this' -f tree="$TREE" -f "parents[]=$SHA" --jq .sha)
+          gh api -X PATCH "$R/git/refs/heads/main" -f sha="$NEW" && echo "RESULT2 it went in" || echo "RESULT2 refused"
